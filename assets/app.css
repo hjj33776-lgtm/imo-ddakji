@@ -136,7 +136,7 @@ svg{display:block}
 }
 .hero h1 em{
   font-style:normal;color:var(--coral);position:relative;
-  background:linear-gradient(transparent 86%,rgba(var(--neon),.16) 86%) no-repeat 0 0/100% 100%;
+  background:linear-gradient(transparent 88%,rgba(var(--neon),.22) 88%) no-repeat 0 0/100% 100%;
 }
 .lede{margin:0 0 20px;font-size:clamp(15px,1.15vw,17px);color:var(--ink-2);max-width:33em}
 .lede b{color:var(--ink);font-weight:700}
