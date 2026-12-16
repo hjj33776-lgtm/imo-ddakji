@@ -463,6 +463,18 @@ def share_checks(b, base: str):
     toast_txt = pg.inner_text("#toastTxt")
     ok("모바일 복사 안내 현실화", "복사했어요" in toast_txt and "카톡·앱으로 보내기" in toast_txt
        and "키보드 클립보드" in toast_txt, toast_txt[:120])
+    tb = pg.evaluate("""() => {
+      const t = document.querySelector('#toast').getBoundingClientRect();
+      const bs = [...document.querySelectorAll('#toastActs button')].map(b => b.getBoundingClientRect());
+      let overlap = false;
+      for (let i = 0; i < bs.length; i++) for (let j = i + 1; j < bs.length; j++) {
+        const a = bs[i], b = bs[j];
+        if (!(a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5)) overlap = true;
+      }
+      return { left: t.left, right: t.right, width: t.width, vw: innerWidth, sw: document.documentElement.scrollWidth, overlap };
+    }""")
+    ok("모바일 복사 토스트 폭·넘침 정상", tb["width"] >= 300 and tb["left"] >= -1 and tb["right"] <= tb["vw"] + 1
+       and tb["sw"] <= tb["vw"] + 1 and not tb["overlap"], json.dumps(tb))
     acts = pg.eval_on_selector_all("#toastActs button", "els => els.map(e => e.textContent.trim())")
     ok("복사 성공 토스트에 공유 버튼", "카톡·앱으로 보내기" in acts, str(acts))
     ok("복사 성공 토스트에 PNG 저장 버튼", "PNG 저장" in acts, str(acts))

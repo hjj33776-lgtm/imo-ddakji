@@ -16,7 +16,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 from brand_sync import family_nav  # noqa: E402
 FONTS_SRC = ROOT.parents[1] / "fonts"
-VER = "20261216c"
+VER = "20261216d"
 DOMAIN = "https://imo.pickteller.com/"
 
 WEIGHTS = {400: "Pretendard-Regular.ttf", 600: "Pretendard-SemiBold.ttf", 800: "Pretendard-ExtraBold.ttf"}
