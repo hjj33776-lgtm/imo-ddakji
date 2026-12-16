@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="이모딱지">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2C211A"/><stop offset="1" stop-color="#141009"/></linearGradient>
+<linearGradient id="st" x1="0" y1="0" x2=".3" y2="1"><stop offset="0" stop-color="#FFFAF0"/><stop offset="1" stop-color="#FFE6C4"/></linearGradient>
+</defs>
+<rect width="64" height="64" rx="15" fill="url(#bg)"/>
+<rect x=".9" y=".9" width="62.2" height="62.2" rx="14.2" fill="none" stroke="#FF8A76" stroke-opacity=".45"/>
+<rect x="12" y="16" width="40" height="38" rx="11" fill="url(#st)" stroke="#2A2118" stroke-width="2.6"/>
+<path d="M42 54h10V44z" fill="#FFD6BE"/>
+<path d="M32 15V8" stroke="#2A2118" stroke-width="2.2" stroke-linecap="round"/>
+<ellipse cx="25" cy="8" rx="5" ry="3.6" fill="#6CE2C0" stroke="#2A2118" stroke-width="1.6" transform="rotate(-18 25 8)"/>
+<ellipse cx="39" cy="8" rx="5" ry="3.6" fill="#FFE096" stroke="#2A2118" stroke-width="1.6" transform="rotate(18 39 8)"/>
+<circle cx="26" cy="33" r="2.9" fill="#2A2118"/><circle cx="38" cy="33" r="2.9" fill="#2A2118"/>
+<path d="M28.5 39a4.2 4.2 0 0 0 7 0" stroke="#2A2118" stroke-width="2.2" stroke-linecap="round" fill="none"/>
+<ellipse cx="21" cy="38" rx="3" ry="2" fill="#FFA48F" opacity=".75"/>
+<ellipse cx="43" cy="38" rx="3" ry="2" fill="#FFA48F" opacity=".75"/>
+</svg>

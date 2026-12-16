@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""이모딱지 검수 — 로컬/라이브 공통.
+
+python3 check.py            # 로컬 index.html
+python3 check.py --live     # https://hjj33776-lgtm.github.io/imo-ddakji/
+"""
+from __future__ import annotations
+
+import functools
+import http.server
+import json
+import os
+import pathlib
+import socketserver
+import sys
+import threading
+
+os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "/workspace/.pw-browsers")
+os.environ.setdefault("LD_LIBRARY_PATH", "/workspace/.libs/root/usr/lib/x86_64-linux-gnu")
+os.environ.setdefault("TMPDIR", "/workspace/tmp/pw")
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+ROOT = pathlib.Path(__file__).resolve().parent
+PORT = 8941
+LIVE = "https://hjj33776-lgtm.github.io/imo-ddakji/"
+OUT = ROOT / "screenshots"
+
+PASS, FAIL = [], []
+
+
+def ok(name, cond, detail=""):
+    (PASS if cond else FAIL).append((name, detail))
+    if not cond:
+        print(f"  ✗ {name} {detail}")
+
+
+class Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+class Server(socketserver.TCPServer):
+    allow_reuse_address = True
+
+
+def serve():
+    httpd = Server(("127.0.0.1", PORT), functools.partial(Quiet, directory=str(ROOT)))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
+
+
+WIDTHS = [320, 360, 390, 412, 768, 1280, 1440]
+
+
+def run(base: str, live: bool):
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=["--force-color-profile=srgb"])
+
+        # ── 1. 레이아웃 전수 ─────────────────────────────
+        print("\n[1] 레이아웃", "라이브" if live else "로컬")
+        for w in WIDTHS:
+            ctx = b.new_context(viewport={"width": w, "height": 900}, locale="ko-KR",
+                                is_mobile=w < 700, has_touch=w < 700, device_scale_factor=1)
+            pg = ctx.new_page()
+            errs = []
+            pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+            pg.on("pageerror", lambda e: errs.append(str(e)))
+            ext = []
+            origin = base.split("/index.html")[0]
+            pg.on("request", lambda r: ext.append(r.url) if not r.url.startswith(origin) and not r.url.startswith("data:") else None)
+            pg.goto(base, wait_until="load")
+            pg.wait_for_timeout(700)
+            sw = pg.evaluate("document.documentElement.scrollWidth")
+            iw = pg.evaluate("window.innerWidth")
+            ok(f"{w}px 문서 가로 넘침 0", sw <= iw + 1, f"{sw}>{iw}")
+            # 넘치는 요소 검사
+            over = pg.evaluate("""() => {
+              const out = [];
+              const iw = innerWidth;
+              document.querySelectorAll('body *').forEach(el => {
+                const cs = getComputedStyle(el);
+                if (cs.position === 'fixed' || cs.display === 'none' || cs.visibility === 'hidden') return;
+                const r = el.getBoundingClientRect();
+                if (r.width < 1 || r.height < 1) return;
+                if (r.right > iw + 1.5 || r.left < -1.5) {
+                  // 가로 스크롤 컨테이너 내부는 제외
+                  let n = el.parentElement, inScroll = false;
+                  while (n && n !== document.body) {
+                    const s = getComputedStyle(n);
+                    if (s.overflowX === 'auto' || s.overflowX === 'scroll') { inScroll = true; break; }
+                    n = n.parentElement;
+                  }
+                  if (!inScroll) out.push(el.className + '|' + Math.round(r.left) + ',' + Math.round(r.right));
+                }
+              });
+              return out.slice(0, 6);
+            }""")
+            ok(f"{w}px 요소 넘침 0", len(over) == 0, str(over))
+            ok(f"{w}px 콘솔 에러 0", len(errs) == 0, str(errs[:2]))
+            if not live:
+                ok(f"{w}px 외부 요청 0", len(ext) == 0, str(ext[:3]))
+            # 히어로·칩·카드 존재
+            ok(f"{w}px 카드 {72}장", pg.eval_on_selector_all(".stk", "els => els.length") == 72,
+               str(pg.eval_on_selector_all(".stk", "els => els.length")))
+            ok(f"{w}px 칩 7개", pg.eval_on_selector_all(".chip", "els => els.length") == 7)
+            # 잘림: 카드 안 이미지가 카드 밖으로?
+            cut = pg.evaluate("""() => {
+              const bad = [];
+              document.querySelectorAll('.stk').forEach(c => {
+                const cr = c.getBoundingClientRect(), m = c.querySelector('.stk-media');
+                if (!m) return;
+                const mr = m.getBoundingClientRect();
+                if (mr.right > cr.right + 1 || mr.left < cr.left - 1) bad.push(c.dataset.id);
+              });
+              return bad;
+            }""")
+            ok(f"{w}px 카드 이미지 잘림 0", len(cut) == 0, str(cut[:4]))
+            # 히어로 텍스트가 히어로 밖으로 나가지 않는지
+            hb = pg.evaluate("""() => {
+              const h = document.querySelector('.hero h1'), w = document.querySelector('.hero-in');
+              if (!h || !w) return 1;
+              const hr = h.getBoundingClientRect(), wr = w.getBoundingClientRect();
+              return (hr.right <= wr.right + 1 && hr.left >= wr.left - 1) ? 0 : 1;
+            }""")
+            ok(f"{w}px 히어로 제목 정렬", hb == 0)
+            pg.screenshot(path=str(OUT / f"chk-{w}.png"), full_page=False)
+            ctx.close()
+
+        # ── 2. 기능 ──────────────────────────────────────
+        print("\n[2] 기능")
+        ctx = b.new_context(viewport={"width": 1280, "height": 900}, locale="ko-KR",
+                            permissions=["clipboard-read", "clipboard-write"], accept_downloads=True)
+        pg = ctx.new_page()
+        errs = []
+        pg.on("pageerror", lambda e: errs.append(str(e)))
+        pg.goto(base, wait_until="load")
+        pg.wait_for_timeout(800)
+
+        # 칩 필터
+        pg.click('.chip[data-cat="cheer"]')
+        pg.wait_for_timeout(200)
+        n = pg.eval_on_selector_all(".stk", "els => els.length")
+        ok("칩 ‘응원’ 필터 8종", n == 8, str(n))
+        ok("칩 선택 표시", pg.get_attribute('.chip[data-cat="cheer"]', "aria-selected") == "true")
+        pg.click('.chip[data-cat="all"]')
+        pg.wait_for_timeout(200)
+
+        # 검색
+        pg.fill("#search", "회의")
+        pg.wait_for_timeout(320)
+        n = pg.eval_on_selector_all(".stk", "els => els.length")
+        ok("검색 ‘회의’ 1종", n == 1, str(n))
+        pg.fill("#search", "없는검색어zz")
+        pg.wait_for_timeout(320)
+        ok("검색 결과 없음 안내", pg.is_visible("#empty"))
+        ok("결과 없음 카드 0", pg.eval_on_selector_all(".stk", "els => els.length") == 0)
+        pg.fill("#search", "")
+        pg.wait_for_timeout(320)
+        ok("검색 초기화 72종", pg.eval_on_selector_all(".stk", "els => els.length") == 72)
+
+        # 복사
+        pg.click('.stk[data-id="gomawo"] .stk-btn')
+        pg.wait_for_timeout(700)
+        clip = pg.evaluate("""async () => {
+          try {
+            const items = await navigator.clipboard.read();
+            const types = [];
+            let size = 0;
+            for (const it of items) { types.push(...it.types); if (it.types.includes('image/png')) {
+              const b = await it.getType('image/png'); size = b.size; } }
+            return { types, size };
+          } catch (e) { return { error: String(e) }; }
+        }""")
+        ok("클립보드에 image/png", "image/png" in (clip.get("types") or []), json.dumps(clip))
+        ok("클립보드 PNG 크기>5KB", (clip.get("size") or 0) > 5000, str(clip.get("size")))
+        ok("복사 토스트", pg.is_visible("#toast") and "복사했어요" in pg.inner_text("#toastTxt"),
+           pg.inner_text("#toastTxt")[:40])
+        ok("최근 쓴 스티커 노출", pg.is_visible("#recentBlock"))
+        ok("최근 1개", pg.eval_on_selector_all("#recentRow .mini", "els => els.length") == 1)
+
+        # 저장(다운로드)
+        with pg.expect_download(timeout=15000) as dl:
+            pg.click('.stk[data-id="hwaiting"] .stk-save')
+        d = dl.value
+        path = d.path()
+        data = pathlib.Path(path).read_bytes() if path else b""
+        ok("PNG 다운로드 파일명", "이모딱지" in (d.suggested_filename or "") and d.suggested_filename.endswith(".png"),
+           d.suggested_filename)
+        ok("다운로드 PNG 시그니처", data[:8] == b"\x89PNG\r\n\x1a\n", str(data[:8]))
+        if data:
+            from PIL import Image
+            im = Image.open(pathlib.Path(path))
+            ok("PNG 480×480", im.size == (480, 480), str(im.size))
+            ok("PNG 투명 배경", im.mode == "RGBA" and im.getextrema()[3][0] == 0, im.mode)
+
+        # 즐겨찾기
+        pg.click('.stk[data-id="joa"] .stk-fav')
+        pg.wait_for_timeout(250)
+        ok("즐겨찾기 눌림", pg.get_attribute('.stk[data-id="joa"] .stk-fav', "aria-pressed") == "true")
+        ok("즐겨찾기 트레이", pg.is_visible("#favBlock"))
+        fav_ids = pg.evaluate("JSON.parse(localStorage.getItem('imoddakji:fav'))")
+        ok("즐겨찾기 저장", fav_ids == ["joa"], str(fav_ids))
+
+        # 배경 전환 + 모노 다크 변형
+        pg.click('.bar .bgseg button[data-bg="dark"]')
+        pg.wait_for_timeout(300)
+        ok("배경 data-bg=dark", pg.get_attribute("body", "data-bg") == "dark")
+        src = pg.get_attribute('.stk[data-id="m_i02_clock"] img', "src")
+        ok("모노 스티커 다크 변형 사용", src.endswith("_d.webp"), src)
+        pg.click('.bar .bgseg button[data-bg="white"]')
+        pg.wait_for_timeout(250)
+        src = pg.get_attribute('.stk[data-id="m_i02_clock"] img', "src")
+        ok("밝은 배경에서 라이트 변형", src.endswith("clock.webp"), src)
+        pg.click('.bar .bgseg button[data-bg="transparent"]')
+
+        # 테마
+        pg.click("#themeBtn")
+        pg.wait_for_timeout(250)
+        ok("다크 테마 전환", pg.get_attribute("html", "data-theme") == "dark")
+        pg.screenshot(path=str(OUT / "chk-dark.png"))
+        pg.click("#themeBtn")
+        pg.wait_for_timeout(200)
+
+        # 새로고침 후 유지
+        pg.reload(wait_until="load")
+        pg.wait_for_timeout(800)
+        ok("새로고침 후 즐겨찾기 유지", pg.is_visible("#favBlock"))
+        ok("새로고침 후 최근 유지", pg.is_visible("#recentBlock"))
+
+        # 상세 보기 (롱프레스)
+        pg.eval_on_selector('.stk[data-id="saranghae"]', "el => el.scrollIntoView({block:'center'})")
+        pg.wait_for_timeout(400)
+        box = pg.eval_on_selector('.stk[data-id="saranghae"] .stk-btn', "el => { const r = el.getBoundingClientRect(); return {x: r.x + r.width/2, y: r.y + r.height/2}; }")
+        pg.mouse.move(box["x"], box["y"])
+        pg.mouse.down()
+        pg.wait_for_timeout(700)
+        pg.mouse.up()
+        pg.wait_for_timeout(350)
+        ok("길게 눌러 상세 열림", pg.eval_on_selector("#detail", "el => el.open === true"))
+        ok("상세 이름", "사랑해" in pg.inner_text("#detailName"))
+        pg.screenshot(path=str(OUT / "chk-detail.png"))
+        pg.keyboard.press("Escape")
+        pg.wait_for_timeout(250)
+        ok("Esc로 상세 닫힘", pg.eval_on_selector("#detail", "el => el.open === false"))
+
+        # 텍스트 확대(200%) 가로 넘침
+        pg.evaluate("document.documentElement.style.fontSize='20px'")
+        pg.wait_for_timeout(200)
+        sw = pg.evaluate("document.documentElement.scrollWidth")
+        ok("글자 20px에서도 넘침 0", sw <= 1281, str(sw))
+        pg.evaluate("document.documentElement.style.fontSize=''")
+
+        # 접근성 기본
+        ok("모든 이미지 alt", pg.evaluate("""() => Array.from(document.images).every(i => i.hasAttribute('alt'))"""))
+        ok("버튼 이름 있음", pg.evaluate("""() => Array.from(document.querySelectorAll('button')).every(b => (b.getAttribute('aria-label')||b.textContent||'').trim().length > 0)"""))
+        ok("한 페이지 h1 1개", pg.eval_on_selector_all("h1", "els => els.length") == 1)
+        ok("언어 ko", pg.get_attribute("html", "lang") == "ko")
+        ok("폰트 로드(자체 호스팅)", pg.evaluate("""() => document.fonts.check('700 16px "Pretendard Variable"')"""))
+
+        # PWA 파일
+        root = base.split("/index.html")[0].rstrip("/")
+        for f in ("manifest.webmanifest", "sw.js", "assets/icon-192.png", "assets/og.png",
+                  "assets/fonts/pretendard-800.woff2", "robots.txt", "sitemap.xml"):
+            r = pg.request.get(root + "/" + f)
+            ok(f"{f} 200", r.status == 200, str(r.status))
+        man = json.loads(pg.request.get(root + "/manifest.webmanifest").text())
+        ok("manifest 이름", "이모딱지" in man.get("name", ""))
+        ok("manifest 아이콘 4종", len(man.get("icons", [])) == 4, str(len(man.get("icons", []))))
+
+        # 서비스워커 + 오프라인
+        pg.wait_for_timeout(1800)
+        sw_ready = pg.evaluate("""async () => {
+          if (!('serviceWorker' in navigator)) return 'none';
+          const r = await navigator.serviceWorker.getRegistration();
+          return r ? (r.active ? 'active' : 'waiting') : 'none';
+        }""")
+        ok("서비스워커 등록", sw_ready in ("active", "waiting"), str(sw_ready))
+        cached = pg.evaluate("""async () => {
+          const names = await caches.keys();
+          let n = 0;
+          for (const nm of names) { const c = await caches.open(nm); n += (await c.keys()).length; }
+          return { names, n };
+        }""")
+        ok("스티커 캐시 60개 이상", cached.get("n", 0) >= 60, json.dumps(cached)[:120])
+
+        if not live:
+            ctx.set_offline(True)
+            pg2 = ctx.new_page()
+            pg2.goto(base, wait_until="load")
+            pg2.wait_for_timeout(900)
+            ok("오프라인에서도 열림", pg2.eval_on_selector_all(".stk", "els => els.length") == 72)
+            ok("오프라인 스티커 그림 로드", pg2.evaluate("""() => {
+              const im = document.querySelector('.stk[data-id="gomawo"] img');
+              return im && im.complete && im.naturalWidth > 100;
+            }"""))
+            ctx.set_offline(False)
+
+        ok("기능 중 페이지 에러 0", len(errs) == 0, str(errs[:2]))
+        ctx.close()
+        b.close()
+
+
+def main():
+    live = "--live" in sys.argv
+    base = LIVE if live else f"http://127.0.0.1:{PORT}/index.html"
+    httpd = None if live else serve()
+    try:
+        run(base, live)
+    finally:
+        if httpd:
+            httpd.shutdown()
+    print(f"\n{PASS and len(PASS)} PASS / {len(FAIL)} FAIL")
+    for name, detail in FAIL:
+        print(f"  FAIL {name} {detail}")
+    return 1 if FAIL else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

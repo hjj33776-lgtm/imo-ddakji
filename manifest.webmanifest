@@ -1,0 +1,72 @@
+{
+  "name": "이모딱지 — 누르면 바로 붙는 무료 이모티콘",
+  "short_name": "이모딱지",
+  "description": "무료 이모티콘·스티커 72종을 클릭 한 번에 복사해 카톡·노션·메일에 붙여넣는 웹앱. 즐겨찾기·최근 사용·투명 PNG 저장·오프라인 지원.",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "any",
+  "background_color": "#F7F3EC",
+  "theme_color": "#241B14",
+  "categories": [
+    "utilities",
+    "productivity",
+    "social"
+  ],
+  "icons": [
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "assets/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "스티커 고르기",
+      "short_name": "스티커",
+      "url": "./#pick",
+      "icons": [
+        {
+          "src": "assets/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "붙이는 방법",
+      "short_name": "사용법",
+      "url": "./#how",
+      "icons": [
+        {
+          "src": "assets/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ]
+}
