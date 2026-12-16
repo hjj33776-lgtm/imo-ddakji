@@ -173,6 +173,8 @@
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.6 5.5 5.9.8-4.3 4.1 1.1 5.9L12 17.1l-5.3 2.8 1.1-5.9L3.5 9.9l5.9-.8z"/></svg></button>' +
       '<button class="stk-save" type="button" aria-label="' + esc(item.ko) + ' PNG 저장" title="PNG 저장">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.6 10.6L12 15l4.4-4.4M5 19h14"/></svg></button>' +
+      '<button class="stk-share" type="button" hidden aria-label="' + esc(item.ko) + ' 카톡·앱으로 보내기" title="카톡·앱으로 보내기">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5.5" r="2.4"/><circle cx="6" cy="12" r="2.4"/><circle cx="18" cy="18.5" r="2.4"/><path d="M8.2 10.8l7.6-4.2M8.2 13.2l7.6 4.2"/></svg></button>' +
       '</article>';
   }
 
@@ -207,6 +209,7 @@
     sectionsEl.innerHTML = html;
     emptyEl.hidden = !(state.q && !list.length);
     renderTrays();
+    syncShareButtons();
   }
 
   // 테마·배경이 바뀌면 그림 경로만 다시 계산한다(포커스·스크롤 유지)
@@ -310,8 +313,42 @@
     return /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\//i.test(ua);
   }
 
+  function isMobile() {
+    var ua = navigator.userAgent || '';
+    return /Android|iPhone|iPad|iPod/i.test(ua) || (navigator.maxTouchPoints > 1 && /Mobile/i.test(ua));
+  }
+
   function supportsClipboardImage() {
     return !!(navigator.clipboard && navigator.clipboard.write && window.ClipboardItem && window.isSecureContext);
+  }
+
+  /* ── 카톡·앱으로 보내기 (파일 공유) ─────────────────── */
+  // navigator.canShare는 실제 File 객체가 필요하므로 작은 진짜 PNG로 지원 여부를 먼저 확인한다.
+  function shareProbeFile() {
+    if (shareProbeFile.file) return shareProbeFile.file;
+    try {
+      var b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      var raw = atob(b64), bytes = new Uint8Array(raw.length);
+      for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      shareProbeFile.file = new File([bytes], '이모딱지.png', { type: 'image/png' });
+      return shareProbeFile.file;
+    } catch (e) { return null; }
+  }
+
+  function supportsFileShare() {
+    if (!navigator.share || !navigator.canShare || typeof File !== 'function') return false;
+    var f = shareProbeFile();
+    if (!f) return false;
+    try { return !!navigator.canShare({ files: [f] }); } catch (e) { return false; }
+  }
+
+  function offerShare() { return isMobile() || supportsFileShare(); }
+
+  function syncShareButtons() {
+    var show = offerShare();
+    document.querySelectorAll('.stk-share').forEach(function (b) { b.hidden = !show; });
+    var ds = $('#detailShare');
+    if (ds) ds.hidden = !show;
   }
 
   function fileName(item) {
@@ -329,6 +366,22 @@
   }
 
   /* ── 복사 ─────────────────────────────────────────── */
+  function copyActions(item) {
+    var acts = [];
+    if (offerShare()) acts.push({ label: '카톡·앱으로 보내기', fn: function () { shareItem(item); } });
+    acts.push({ label: 'PNG 저장', fn: function () { saveItem(item); } });
+    return acts;
+  }
+
+  function copyDone(item) {
+    pushRecent(item.id);
+    var mobile = isMobile();
+    var msg = mobile
+      ? '복사했어요 — 카톡은 <b>카톡·앱으로 보내기</b> 또는 <b>키보드 클립보드</b>를 쓰세요'
+      : '복사했어요 — <b>' + esc(item.ko) + '</b> · 이제 붙여넣기만 하세요';
+    say(msg, copyActions(item), mobile ? 8000 : 5200, 'ok');
+  }
+
   function copyItem(item) {
     if (!supportsClipboardImage()) {
       saveItem(item, true);
@@ -338,16 +391,11 @@
       var png = toPng(flatSrc(item), 'transparent');
       var ci = new ClipboardItem({ 'image/png': png });
       navigator.clipboard.write([ci]).then(function () {
-        pushRecent(item.id);
-        say('복사했어요 — <b>' + esc(item.ko) + '</b> · 이제 붙여넣기만 하세요', [
-          { label: 'PNG 저장', fn: function () { saveItem(item); } }
-        ], 5200, 'ok');
+        copyDone(item);
       }).catch(function (err) {
         // 권한·일시 실패는 한 번 더 기회를 주고, 그 밖의 실패는 저장으로 안내한다
         if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) {
-          say('브라우저가 복사를 막았어요. PNG로 저장할까요?', [
-            { label: 'PNG 저장', fn: function () { saveItem(item); } }
-          ], 9000, 'warn');
+          say('브라우저가 복사를 막았어요. 카톡·앱으로 보내거나 PNG로 저장할까요?', copyActions(item), 9000, 'warn');
         } else {
           saveItem(item, true);
         }
@@ -355,6 +403,44 @@
     } catch (err) {
       saveItem(item, true);
     }
+  }
+
+  /* ── 카톡·앱으로 보내기 ─────────────────────────────── */
+  function shareFallback(item) {
+    saveItem(item, '이 브라우저는 카톡·앱으로 바로 보내기를 지원하지 않아 PNG로 준비했어요. ');
+  }
+
+  function shareError(err, item) {
+    if (err && err.name === 'AbortError') return;   // 공유창을 닫은 것뿐이므로 안내하지 않는다
+    shareFallback(item);
+  }
+
+  function shareItem(item) {
+    if (!item) return;
+    if (typeof File !== 'function' || !navigator.share) { shareFallback(item); return; }
+    toPng(flatSrc(item), 'transparent').then(function (blob) {
+      var file;
+      try { file = new File([blob], fileName(item), { type: 'image/png' }); }
+      catch (e) { shareFallback(item); return; }
+      if (navigator.canShare) {
+        var can = false;
+        try { can = navigator.canShare({ files: [file] }); } catch (e2) { can = false; }
+        if (!can) { shareFallback(item); return; }
+      }
+      pushRecent(item.id);
+      var p;
+      try { p = navigator.share({ files: [file] }); }
+      catch (err) { shareError(err, item); return; }
+      if (p && typeof p.then === 'function') {
+        p.then(function () {
+          say('공유할 앱으로 보냈어요 — 카톡을 골랐다면 대화방에 보내 주세요. ', [
+            { label: 'PNG 저장', fn: function () { saveItem(item); } }
+          ], 5200, 'ok');
+        }).catch(function (err) { shareError(err, item); });
+      }
+    }).catch(function () {
+      say('보낼 그림을 만들지 못했어요. 잠시 뒤 다시 눌러 주세요.', [], 5000, 'warn');
+    });
   }
 
   /* ── 저장 ─────────────────────────────────────────── */
@@ -367,7 +453,9 @@
     toPng(flatSrc(item), bg).then(function (blob) {
       downloadBlob(blob, name);
       pushRecent(item.id);
-      say((fallbackNote ? '그림 복사가 안 되는 환경이라 PNG로 준비했어요. ' : '') +
+      var note = typeof fallbackNote === 'string' ? fallbackNote
+        : (fallbackNote ? '그림 복사가 안 되는 환경이라 PNG로 준비했어요. ' : '');
+      say(note +
         'PNG 다운로드를 시작했어요 — 파일이 안 보이면 오른쪽 버튼을 눌러 주세요' +
         (inApp() ? ' (지금은 앱 안 브라우저예요. 저장이 막히면 오른쪽 위 메뉴에서 ‘다른 브라우저로 열기’)' : ''), [
           { label: '이미지 열기', fn: function () { openImage(blob); } }
@@ -458,7 +546,7 @@
   function bindPress(root) {
     root.addEventListener('pointerdown', function (e) {
       var cardEl = e.target.closest('.stk, .mini');
-      if (!cardEl || e.target.closest('.stk-fav, .stk-save')) return;
+      if (!cardEl || e.target.closest('.stk-fav, .stk-save, .stk-share')) return;
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       press.suppress = false;
       press.x = e.clientX; press.y = e.clientY;
@@ -490,6 +578,8 @@
     if (favBtn) { toggleFav(favBtn.closest('.stk').dataset.id); return; }
     var saveBtn = e.target.closest('.stk-save');
     if (saveBtn) { saveItem(BY_ID[saveBtn.closest('.stk').dataset.id]); return; }
+    var shareBtn = e.target.closest('.stk-share');
+    if (shareBtn) { shareItem(BY_ID[shareBtn.closest('.stk').dataset.id]); return; }
     var mini = e.target.closest('.mini');
     if (mini) {
       if (press.suppress) { press.suppress = false; return; }
@@ -562,6 +652,8 @@
       press.suppress = false;
     });
     $('#detailCopy').addEventListener('click', function () { if (detailItem) copyItem(detailItem); });
+    var detailShare = $('#detailShare');
+    if (detailShare) detailShare.addEventListener('click', function () { if (detailItem) shareItem(detailItem); });
     $('#detailSave').addEventListener('click', function () {
       if (detailItem) saveItem(detailItem, false, $('#detailBg').checked);
     });
@@ -635,5 +727,7 @@
   applyBg();
   syncChips();
   render();
-  window.__imo = { state: state, data: DATA, copyItem: copyItem, saveItem: saveItem, openDetail: openDetail, setBg: setBg };
+  syncShareButtons();
+  window.__imo = { state: state, data: DATA, copyItem: copyItem, saveItem: saveItem,
+    shareItem: shareItem, supportsFileShare: supportsFileShare, openDetail: openDetail, setBg: setBg };
 })();

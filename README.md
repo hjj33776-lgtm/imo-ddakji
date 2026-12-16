@@ -3,7 +3,7 @@
 **누르면 바로 붙는 무료 이모티콘·스티커 72종** — 클릭 1번으로 그림이 복사되고, 카톡·노션·메일에 그대로 붙여넣습니다.
 회원가입·광고·쿠키·서버 전송 0. 인터넷이 없어도 열리는 PWA.
 
-- 라이브: https://hjj33776-lgtm.github.io/imo-ddakji/
+- 라이브: https://imo.pickteller.com/
 - 만든 곳: 딸깍공방(Pickteller Labs) — https://pickteller.com/
 
 ## 무엇이 들어 있나

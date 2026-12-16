@@ -2,7 +2,7 @@
 """이모딱지 검수 — 로컬/라이브 공통.
 
 python3 check.py            # 로컬 index.html
-python3 check.py --live     # https://hjj33776-lgtm.github.io/imo-ddakji/
+python3 check.py --live     # https://imo.pickteller.com/
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent
 PORT = 8941
-LIVE = "https://hjj33776-lgtm.github.io/imo-ddakji/"
+LIVE = "https://imo.pickteller.com/"
 OUT = ROOT / "screenshots"
 
 PASS, FAIL = [], []
@@ -354,7 +354,168 @@ def run(base: str, live: bool):
 
         ok("기능 중 페이지 에러 0", len(errs) == 0, str(errs[:2]))
         ctx.close()
+        share_checks(b, base)
         b.close()
+
+
+ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+
+SHARE_STUB = r"""
+(() => {
+  window.__shareCalls = [];
+  Object.defineProperty(navigator, 'canShare', {
+    configurable: true,
+    value: (data) => !!(data && data.files && data.files.length > 0 && data.files[0].type === 'image/png')
+  });
+  Object.defineProperty(navigator, 'share', {
+    configurable: true,
+    value: (data) => {
+      const f = data && data.files && data.files[0];
+      window.__shareCalls.push({ count: data.files ? data.files.length : 0,
+        name: f ? f.name : '', type: f ? f.type : '', size: f ? f.size : 0 });
+      return Promise.resolve();
+    }
+  });
+})();
+"""
+
+SHARE_ABORT_STUB = r"""
+(() => {
+  window.__shareCalls = 0;
+  Object.defineProperty(navigator, 'canShare', { configurable: true, value: () => true });
+  Object.defineProperty(navigator, 'share', {
+    configurable: true,
+    value: () => {
+      window.__shareCalls++;
+      return Promise.reject(new DOMException('Share canceled', 'AbortError'));
+    }
+  });
+})();
+"""
+
+SHARE_NONE_STUB = r"""
+(() => {
+  Object.defineProperty(navigator, 'canShare', { configurable: true, value: undefined });
+  Object.defineProperty(navigator, 'share', { configurable: true, value: undefined });
+})();
+"""
+
+
+def share_checks(b, base: str):
+    """Web Share 파일 공유 분기 — 지원·취소(AbortError)·미지원 폴백."""
+    print("\n[3] 카톡·앱 보내기(Web Share)")
+
+    # A. 지원 환경 + 안드로이드 UA: 카드·상세 버튼 호출, 모바일 복사 안내·토스트 액션
+    ctx = b.new_context(viewport={"width": 390, "height": 844}, locale="ko-KR",
+                        user_agent=ANDROID_UA, is_mobile=True, has_touch=True,
+                        permissions=["clipboard-read", "clipboard-write"], accept_downloads=True)
+    ctx.add_init_script(SHARE_STUB)
+    pg = ctx.new_page()
+    errs = []
+    pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(base, wait_until="load")
+    pg.wait_for_timeout(800)
+    ok("카드 공유 버튼 72개", pg.eval_on_selector_all(".stk-share", "els => els.length") == 72,
+       str(pg.eval_on_selector_all(".stk-share", "els => els.length")))
+    ok("공유 지원 환경에서 카드 공유 버튼 노출", pg.is_visible('.stk[data-id="gomawo"] .stk-share'))
+    ok("상세 창 공유 버튼 활성(지원 환경)", not pg.eval_on_selector("#detailShare", "el => el.hidden")
+       and "카톡·앱으로 보내기" in pg.inner_text("#detailShare"))
+    sw = pg.evaluate("document.documentElement.scrollWidth")
+    ok("공유 버튼 노출 390px 가로 넘침 0", sw <= 391, str(sw))
+    outside = pg.evaluate("""() => {
+      const bad = [];
+      document.querySelectorAll('.stk').forEach(c => {
+        const b = c.querySelector('.stk-share'); if (!b || b.hidden) return;
+        const cr = c.getBoundingClientRect(), br = b.getBoundingClientRect();
+        if (br.left < cr.left - 1 || br.right > cr.right + 1 || br.top < cr.top - 1 || br.bottom > cr.bottom + 1)
+          bad.push(c.dataset.id);
+      });
+      return bad;
+    }""")
+    ok("카드 공유 버튼이 카드 밖으로 넘침 0", len(outside) == 0, str(outside[:5]))
+
+    # 카드 공유 버튼 → navigator.share({files:[File]})
+    pg.click('.stk[data-id="gomawo"] .stk-share')
+    pg.wait_for_timeout(800)
+    calls = pg.evaluate("window.__shareCalls")
+    ok("카드 공유 버튼이 navigator.share 호출", len(calls) == 1 and calls[0]["count"] == 1, json.dumps(calls))
+    if calls:
+        ok("공유 파일 image/png", calls[0]["type"] == "image/png", str(calls[0]))
+        ok("공유 파일명 이모딱지 PNG", "이모딱지" in calls[0]["name"] and calls[0]["name"].endswith(".png"), calls[0]["name"])
+        ok("공유 파일 크기 > 5KB", calls[0]["size"] > 5000, str(calls[0]["size"]))
+
+    # 상세 창 공유 버튼
+    pg.evaluate("window.__imo.openDetail(window.__imo.data[0])")
+    pg.wait_for_timeout(200)
+    ok("상세 창 공유 버튼 보임", pg.is_visible("#detailShare"))
+    pg.click("#detailShare")
+    pg.wait_for_timeout(800)
+    calls2 = pg.evaluate("window.__shareCalls")
+    ok("상세 창 공유 버튼이 navigator.share 호출", len(calls2) == 2, str(len(calls2)))
+    pg.keyboard.press("Escape")
+    pg.wait_for_timeout(300)
+
+    # 모바일 복사 완료 안내 + 토스트 액션
+    pg.click('.stk[data-id="gomawo"] .stk-btn')
+    pg.wait_for_timeout(1000)
+    toast_txt = pg.inner_text("#toastTxt")
+    ok("모바일 복사 안내 현실화", "복사했어요" in toast_txt and "카톡·앱으로 보내기" in toast_txt
+       and "키보드 클립보드" in toast_txt, toast_txt[:120])
+    acts = pg.eval_on_selector_all("#toastActs button", "els => els.map(e => e.textContent.trim())")
+    ok("복사 성공 토스트에 공유 버튼", "카톡·앱으로 보내기" in acts, str(acts))
+    ok("복사 성공 토스트에 PNG 저장 버튼", "PNG 저장" in acts, str(acts))
+    if "카톡·앱으로 보내기" in acts:
+        pg.locator("#toastActs button", has_text="카톡·앱으로 보내기").click()
+        pg.wait_for_timeout(800)
+        calls3 = pg.evaluate("window.__shareCalls")
+        ok("복사 토스트 공유 버튼이 navigator.share 호출", len(calls3) == 3, str(len(calls3)))
+    ok("공유 흐름 중 페이지 에러 0", len(errs) == 0, str(errs[:2]))
+    ctx.close()
+
+    # B. AbortError(공유창 닫기)는 아무 안내 없이 무시
+    ctx = b.new_context(viewport={"width": 390, "height": 844}, locale="ko-KR",
+                        user_agent=ANDROID_UA, is_mobile=True, has_touch=True)
+    ctx.add_init_script(SHARE_ABORT_STUB)
+    pg = ctx.new_page()
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(base, wait_until="load")
+    pg.wait_for_timeout(700)
+    pg.click('.stk[data-id="gomawo"] .stk-share')
+    pg.wait_for_timeout(900)
+    ok("AbortError도 navigator.share까지 호출", pg.evaluate("window.__shareCalls") == 1)
+    ok("AbortError는 안내 없음", pg.evaluate("!document.querySelector('#toast').classList.contains('show')"))
+    ok("AbortError 페이지 에러 0", len(errs) == 0, str(errs[:2]))
+    ctx.close()
+
+    # C. 미지원 환경: 버튼 클릭 시 PNG 저장/이미지 열기로 폴백
+    ctx = b.new_context(viewport={"width": 390, "height": 844}, locale="ko-KR",
+                        user_agent=ANDROID_UA, is_mobile=True, has_touch=True, accept_downloads=True)
+    ctx.add_init_script(SHARE_NONE_STUB)
+    pg = ctx.new_page()
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(base, wait_until="load")
+    pg.wait_for_timeout(700)
+    ok("공유 미지원 안드로이드에서도 공유 버튼 노출", pg.is_visible('.stk[data-id="gomawo"] .stk-share'))
+    with pg.expect_download(timeout=15000) as dl:
+        pg.click('.stk[data-id="gomawo"] .stk-share')
+    d = dl.value
+    ok("미지원 시 카드 공유 → PNG 다운로드 폴백", "이모딱지" in (d.suggested_filename or "")
+       and (d.suggested_filename or "").endswith(".png"), d.suggested_filename)
+    pg.wait_for_timeout(500)
+    ok("미지원 폴백 안내 문구", "지원하지 않아 PNG" in pg.inner_text("#toastTxt"), pg.inner_text("#toastTxt")[:100])
+    pg.evaluate("window.__imo.openDetail(window.__imo.data[0])")
+    pg.wait_for_timeout(200)
+    with pg.expect_download(timeout=15000) as dl2:
+        pg.click("#detailShare")
+    d2 = dl2.value
+    ok("미지원 시 상세 공유 → PNG 다운로드 폴백", "이모딱지" in (d2.suggested_filename or "")
+       and (d2.suggested_filename or "").endswith(".png"), d2.suggested_filename)
+    ok("미지원 폴백 페이지 에러 0", len(errs) == 0, str(errs[:2]))
+    ctx.close()
 
 
 def main():

@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://hjj33776-lgtm.github.io/imo-ddakji/sitemap.xml
+Sitemap: https://imo.pickteller.com/sitemap.xml

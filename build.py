@@ -7,13 +7,17 @@ import json
 import pathlib
 import re
 import subprocess
+import sys
 
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
 ROOT = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent))
+from brand_sync import family_nav  # noqa: E402
 FONTS_SRC = ROOT.parents[1] / "fonts"
-VER = "20261216b"
+VER = "20261216c"
+DOMAIN = "https://imo.pickteller.com/"
 
 WEIGHTS = {400: "Pretendard-Regular.ttf", 600: "Pretendard-SemiBold.ttf", 800: "Pretendard-ExtraBold.ttf"}
 EXTRA = " ·—…‘’“”《》〈〉×＋－→←↑↓✓★☆♥₩%()[]{}<>/\\|@#&*+=~^$:;,.!?'\"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -23,6 +27,7 @@ def collect_text() -> str:
     parts = []
     for name in ("index.src.html", "assets/app.css", "assets/app.js", "data/stickers.json"):
         parts.append((ROOT / name).read_text(encoding="utf-8"))
+    parts.append(family_nav("imo", light=True))
     return "".join(parts) + EXTRA
 
 
@@ -55,6 +60,7 @@ def build_html(stickers: list[dict]):
     if "__STICKERS_JSON__" not in src:
         raise SystemExit("index.src.html에 __STICKERS_JSON__ 자리표시자가 없습니다")
     html = src.replace("__STICKERS_JSON__", data).replace("__VER__", VER)
+    html = html.replace("<!--PF_FAMILY-->", family_nav("imo", light=True, indent="    "))
     (ROOT / "index.html").write_text(html, encoding="utf-8")
     return html
 
@@ -167,7 +173,7 @@ def build_meta():
         "dir": "ltr",
         "start_url": "./",
         "scope": "./",
-        "id": "/imo-ddakji/",
+        "id": "/",
         "display": "standalone",
         "display_override": ["standalone", "minimal-ui"],
         "orientation": "any",
@@ -187,12 +193,12 @@ def build_meta():
     }
     (ROOT / "manifest.webmanifest").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    (ROOT / "robots.txt").write_text("User-agent: *\nAllow: /\n\nSitemap: https://hjj33776-lgtm.github.io/imo-ddakji/sitemap.xml\n", encoding="utf-8")
+    (ROOT / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {DOMAIN}sitemap.xml\n", encoding="utf-8")
     today = datetime.date.today().isoformat()
     (ROOT / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        '  <url>\n    <loc>https://hjj33776-lgtm.github.io/imo-ddakji/</loc>\n'
+        f'  <url>\n    <loc>{DOMAIN}</loc>\n'
         f'    <lastmod>{today}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>1.0</priority>\n'
         '  </url>\n</urlset>\n', encoding="utf-8")
     (ROOT / ".nojekyll").write_text("", encoding="utf-8")
