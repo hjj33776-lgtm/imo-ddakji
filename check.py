@@ -193,6 +193,23 @@ def run(base: str, live: bool):
             ok("PNG 480×480", im.size == (480, 480), str(im.size))
             ok("PNG 투명 배경", im.mode == "RGBA" and im.getextrema()[3][0] == 0, im.mode)
 
+        # 배경을 짙게 해도 저장 PNG는 투명 (복사·저장은 항상 투명, 배경은 미리보기 전용)
+        pg.click('.bar .bgseg button[data-bg="dark"]')
+        pg.wait_for_timeout(200)
+        with pg.expect_download(timeout=15000) as dl2:
+            pg.click('.stk[data-id="gomawo"] .stk-save')
+        path2 = dl2.value.path()
+        if path2:
+            from PIL import Image
+            im2 = Image.open(pathlib.Path(path2))
+            ok("짙은 배경에서도 저장은 투명 PNG", im2.mode == "RGBA" and im2.getextrema()[3][0] == 0, im2.mode)
+        pg.click('.bar .bgseg button[data-bg="transparent"]')
+        pg.wait_for_timeout(200)
+
+        # 터치 영역
+        sz = pg.eval_on_selector('.stk-fav', "el => { const r = el.getBoundingClientRect(); return Math.round(Math.min(r.width, r.height)); }")
+        ok("즐겨찾기 버튼 32px 이상", sz >= 32, str(sz))
+
         # 즐겨찾기
         pg.click('.stk[data-id="joa"] .stk-fav')
         pg.wait_for_timeout(250)
@@ -239,9 +256,46 @@ def run(base: str, live: bool):
         ok("길게 눌러 상세 열림", pg.eval_on_selector("#detail", "el => el.open === true"))
         ok("상세 이름", "사랑해" in pg.inner_text("#detailName"))
         pg.screenshot(path=str(OUT / "chk-detail.png"))
+
+        # 상세 창에서 복사 → 창 안에 결과 안내(토스트는 최상위 레이어에 가림)
+        pg.click("#detailCopy")
+        pg.wait_for_timeout(600)
+        ok("상세 창 안 복사 안내", pg.is_visible("#detailStatus") and "복사했어요" in pg.inner_text("#detailStatus"),
+           pg.inner_text("#detailStatus")[:40])
+        ok("상세 창 안내 시 토스트는 숨김", not pg.is_visible("#toast") or not pg.is_visible("#toastTxt"))
+        # 상세 창에서 배경을 바꾸면 모노 이미지도 다크 변형으로 바뀐다
+        pg.keyboard.press("Escape")
+        pg.wait_for_timeout(200)
+        pg.click('.stk[data-id="m_i02_clock"] .stk-btn', modifiers=["Shift"])
+        pg.wait_for_timeout(150)
+        pg.eval_on_selector('.stk[data-id="m_i02_clock"]', "el => el.scrollIntoView({block:'center'})")
+        pg.wait_for_timeout(300)
+        b2 = pg.eval_on_selector('.stk[data-id="m_i02_clock"] .stk-btn', "el => { const r = el.getBoundingClientRect(); return {x: r.x + r.width/2, y: r.y + r.height/2}; }")
+        pg.mouse.move(b2["x"], b2["y"]); pg.mouse.down(); pg.wait_for_timeout(650); pg.mouse.up()
+        pg.wait_for_timeout(350)
+        if pg.eval_on_selector("#detail", "el => el.open === true"):
+            pg.click('#detail .bgseg button[data-bg="dark"]')
+            pg.wait_for_timeout(250)
+            dsrc = pg.get_attribute("#detailImg", "src")
+            ok("상세 창 배경 전환 시 다크 변형", dsrc.endswith("_d.webp"), dsrc)
+            pg.click('#detail .bgseg button[data-bg="transparent"]')
+            pg.wait_for_timeout(150)
+        else:
+            ok("상세 창 배경 전환 시 다크 변형", False, "상세가 열리지 않음")
         pg.keyboard.press("Escape")
         pg.wait_for_timeout(250)
         ok("Esc로 상세 닫힘", pg.eval_on_selector("#detail", "el => el.open === false"))
+
+        # 칩 키보드: 선택해도 포커스가 칩에 남는다
+        pg.focus('.chip[data-cat="all"]')
+        pg.keyboard.press("ArrowRight")
+        pg.wait_for_timeout(200)
+        foc = pg.evaluate("document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.cat : null")
+        ok("방향키로 칩 이동", foc == "reaction", str(foc))
+        sel = pg.get_attribute('.chip[data-cat="reaction"]', "aria-selected")
+        ok("방향키 이동 후 필터 적용", sel == "true")
+        pg.click('.chip[data-cat="all"]')
+        pg.wait_for_timeout(200)
 
         # 텍스트 확대(200%) 가로 넘침
         pg.evaluate("document.documentElement.style.fontSize='20px'")
@@ -282,6 +336,9 @@ def run(base: str, live: bool):
           return { names, n };
         }""")
         ok("스티커 캐시 60개 이상", cached.get("n", 0) >= 60, json.dumps(cached)[:120])
+        pg.wait_for_timeout(1200)
+        off_txt = pg.inner_text("#offlineState")
+        ok("오프라인 준비 상태 표시", "오프라인" in off_txt, off_txt)
 
         if not live:
             ctx.set_offline(True)

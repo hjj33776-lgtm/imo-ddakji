@@ -13,7 +13,7 @@ from fontTools.ttLib import TTFont
 
 ROOT = pathlib.Path(__file__).resolve().parent
 FONTS_SRC = ROOT.parents[1] / "fonts"
-VER = "20261216a"
+VER = "20261216b"
 
 WEIGHTS = {400: "Pretendard-Regular.ttf", 600: "Pretendard-SemiBold.ttf", 800: "Pretendard-ExtraBold.ttf"}
 EXTRA = " ·—…‘’“”《》〈〉×＋－→←↑↓✓★☆♥₩%()[]{}<>/\\|@#&*+=~^$:;,.!?'\"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -63,7 +63,7 @@ def build_sw(stickers: list[dict]):
     files = ["./", "./index.html", "./manifest.webmanifest",
              f"./assets/app.css?v={VER}", f"./assets/app.js?v={VER}",
              "./assets/favicon.svg", "./assets/icon-192.png", "./assets/icon-512.png",
-             "./assets/apple-touch-icon.png", "./assets/og.png",
+             "./assets/apple-touch-icon.png",
              "./assets/fonts/pretendard-400.woff2", "./assets/fonts/pretendard-600.woff2",
              "./assets/fonts/pretendard-800.woff2"]
     for s in stickers:
@@ -73,16 +73,28 @@ def build_sw(stickers: list[dict]):
     js = f"""/* 이모딱지 서비스 워커 — 앱 화면과 스티커 그림을 기기에 저장해 오프라인에서도 연다.
    기록(즐겨찾기·최근 사용)은 localStorage에만 있고, 이 워커는 그것을 읽거나 보내지 않는다. */
 const CACHE = 'imo-ddakji-{VER}';
-const CORE = {json.dumps(files[:12], ensure_ascii=False)};
-const STICKERS = {json.dumps(files[12:], ensure_ascii=False)};
+const CORE = {json.dumps(files[:11], ensure_ascii=False)};
+const STICKERS = {json.dumps(files[11:], ensure_ascii=False)};
+const TOTAL = STICKERS.length;
+let cachedStickers = 0;
+
+function report() {{
+  self.clients.matchAll({{ includeUncontrolled: true }}).then(cs => cs.forEach(c => {{
+    c.postMessage({{ type: 'cached', stickers: cachedStickers, total: TOTAL }});
+  }})).catch(() => {{}});
+}}
 
 self.addEventListener('install', e => {{
   e.waitUntil((async () => {{
     const c = await caches.open(CACHE);
-    await Promise.all(CORE.map(u => c.add(u).catch(() => {{}})));
-    // 스티커는 8장씩 끊어 담는다(한 번에 다 받으면 실패 지점이 커진다)
+    // 앱 껍데기는 반드시 성공해야 설치가 끝난다(실패하면 offline 판정을 하지 않는다)
+    await Promise.all(CORE.map(u => c.add(u)));
+    // 스티커는 8장씩 끊어 담고, 개별 실패는 건너뛴다
     for (let i = 0; i < STICKERS.length; i += 8) {{
-      await Promise.all(STICKERS.slice(i, i + 8).map(u => c.add(u).catch(() => {{}})));
+      const chunk = STICKERS.slice(i, i + 8);
+      const r = await Promise.all(chunk.map(u => c.add(u).then(() => 1).catch(() => 0)));
+      cachedStickers += r.reduce((a, b) => a + b, 0);
+      report();
     }}
     await self.skipWaiting();
   }})());
@@ -95,17 +107,25 @@ self.addEventListener('activate', e => {{
         .filter(k => k !== CACHE && k.indexOf('imo-ddakji') === 0)
         .map(k => caches.delete(k))))
       .then(() => self.clients.claim())
+      .then(() => report())
   );
 }});
+
+function fetchWithTimeout(req, ms) {{
+  return new Promise((resolve, reject) => {{
+    const t = setTimeout(() => reject(new Error('timeout')), ms);
+    fetch(req).then(r => {{ clearTimeout(t); resolve(r); }}, e => {{ clearTimeout(t); reject(e); }});
+  }});
+}}
 
 self.addEventListener('fetch', e => {{
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== location.origin) return;   // 외부 요청은 건드리지 않는다
+  if (url.origin !== location.origin) return;      // 외부 요청은 건드리지 않는다
   if (req.mode === 'navigate') {{
     e.respondWith(
-      fetch(req).then(r => {{
+      fetchWithTimeout(req, 4000).then(r => {{
         if (r && r.ok && r.type === 'basic') {{
           const copy = r.clone();
           caches.open(CACHE).then(c => c.put('./index.html', copy)).catch(() => {{}});
@@ -115,8 +135,10 @@ self.addEventListener('fetch', e => {{
     );
     return;
   }}
+  // 그림만 쿼리를 무시하고 찾는다. JS·CSS는 ?v= 버전까지 맞아야 하므로 정확히 매칭한다.
+  const isImage = /\.(webp|png|svg|jpg|jpeg|ico)($|\?)/i.test(url.pathname + url.search);
   e.respondWith(
-    caches.match(req, {{ ignoreSearch: true }}).then(hit => hit || fetch(req).then(r => {{
+    caches.match(req, isImage ? {{ ignoreSearch: true }} : undefined).then(hit => hit || fetch(req).then(r => {{
       if (r && r.status === 200 && r.type === 'basic') {{
         const copy = r.clone();
         caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {{}});
@@ -128,6 +150,9 @@ self.addEventListener('fetch', e => {{
 
 self.addEventListener('message', e => {{
   if (e.data === 'skipWaiting') self.skipWaiting();
+  if (e.data === 'status') {{
+    if (e.source) e.source.postMessage({{ type: 'cached', stickers: cachedStickers, total: TOTAL }});
+  }}
 }});
 """
     (ROOT / "sw.js").write_text(js, encoding="utf-8")
@@ -142,11 +167,12 @@ def build_meta():
         "dir": "ltr",
         "start_url": "./",
         "scope": "./",
+        "id": "/imo-ddakji/",
         "display": "standalone",
         "display_override": ["standalone", "minimal-ui"],
         "orientation": "any",
         "background_color": "#F7F3EC",
-        "theme_color": "#241B14",
+        "theme_color": "#F7F3EC",
         "categories": ["utilities", "productivity", "social"],
         "icons": [
             {"src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},

@@ -6,6 +6,7 @@
   "dir": "ltr",
   "start_url": "./",
   "scope": "./",
+  "id": "/imo-ddakji/",
   "display": "standalone",
   "display_override": [
     "standalone",
@@ -13,7 +14,7 @@
   ],
   "orientation": "any",
   "background_color": "#F7F3EC",
-  "theme_color": "#241B14",
+  "theme_color": "#F7F3EC",
   "categories": [
     "utilities",
     "productivity",

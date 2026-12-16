@@ -219,9 +219,10 @@ def build_og(stickers: list[dict]):
     f_chip = ImageFont.truetype(str(F_B), 24)
 
     d.text((82, 92), "이모딱지", font=f_brand, fill=INK)
-    d.text((190, 96), "IMO DDAKJI", font=ImageFont.truetype(str(F_B), 20), fill=(120, 104, 88, 255))
-    d.text((82, 168), "누르면 바로", font=f_h1, fill=INK)
-    d.text((82, 262), "붙는 이모티콘", font=f_h1, fill=CORAL[:3] + (255,))
+    bw = d.textlength("이모딱지", font=f_brand)
+    d.text((82 + bw + 12, 104), "IMO DDAKJI", font=ImageFont.truetype(str(F_B), 19), fill=(120, 104, 88, 255))
+    d.text((82, 168), "누르면 복사,", font=f_h1, fill=INK)
+    d.text((82, 262), "붙이면 끝", font=f_h1, fill=CORAL[:3] + (255,))
     d.text((84, 382), "무료 72종 · 클릭 1번 복사 · 로그인 없음 · 오프라인", font=f_sub, fill=(70, 58, 46, 255))
     # 칩
     x = 84
@@ -233,7 +234,7 @@ def build_og(stickers: list[dict]):
 
     # 우측 스티커 팬
     picks = ["gomawo", "hwaiting", "joa", "coffee"]
-    pos = [(660, 96, -9), (860, 150, 7), (700, 316, 6), (896, 352, -7)]
+    pos = [(700, 92, -9), (876, 158, 7), (716, 320, 6), (900, 360, -7)]
     for sid, (px, py, ang) in zip(picks, pos):
         card = Image.new("RGBA", (300, 300), (0, 0, 0, 0))
         cd = ImageDraw.Draw(card)
