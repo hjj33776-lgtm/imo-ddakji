@@ -93,9 +93,16 @@
   if (['transparent', 'white', 'dark'].indexOf(state.bg) < 0) state.bg = 'transparent';
 
   /* ── 이미지 경로 ──────────────────────────────────── */
-  // 화면 표시용: 짙은 배경·다크 테마에서는 모노 세트의 밝은 선 버전을 쓴다.
+  // 화면 표시용: 실제로 보이는 미리보기 배경의 밝기에 맞춰 모노 세트의 선 색을 고른다.
+  //   흰색 → 검정 선(원본), 짙은 → 흰 선(_d), 투명 → 라이트 테마는 검정 선 / 다크 테마는 흰 선
+  //   (투명 체크보드도 테마를 따라 밝게/어둡게 바뀐다: 라이트 #ffffff/#ece8e1, 다크 #1e2430/#28303f)
+  function bgIsDark() {
+    if (state.bg === 'white') return false;
+    if (state.bg === 'dark') return true;
+    return isDark();
+  }
   function srcFor(item) {
-    if (item.srcDark && (state.bg === 'dark' || isDark())) return item.srcDark;
+    if (item.srcDark && bgIsDark()) return item.srcDark;
     return item.src;
   }
   // 복사·저장용: 붙여넣을 곳(카톡·노션)이 밝은 화면인 경우가 많아 항상 어두운 선 원본을 쓴다.
@@ -118,8 +125,8 @@
       var on = b.dataset.cat === state.cat;
       b.setAttribute('aria-selected', on ? 'true' : 'false');
       b.setAttribute('tabindex', on ? '0' : '-1');
-      if (on) {
-        // 페이지 전체를 스크롤시키지 않도록 칩 줄만 가로로 움직인다
+      if (on && chipsEl.scrollWidth > chipsEl.clientWidth + 1) {
+        // 칩이 한 줄에 다 들어가지 못해 가로 스크롤되는 경우에만 칩 줄을 가로로 움직인다
         var target = b.offsetLeft - (chipsEl.clientWidth - b.offsetWidth) / 2;
         if (chipsEl.scrollTo) chipsEl.scrollTo({ left: Math.max(0, target), behavior: 'smooth' });
         else chipsEl.scrollLeft = Math.max(0, target);
@@ -169,12 +176,14 @@
       '<span class="stk-media"><img src="' + s + '" alt="' + esc(label) + ' 스티커" width="480" height="480" loading="lazy" decoding="async" draggable="false"></span>' +
       (showName(item) ? '<span class="stk-name">' + esc(item.ko) + '</span>' : '') +
       '</button>' +
+      '<div class="stk-foot">' +
       '<button class="stk-fav" type="button" aria-pressed="' + fav + '" aria-label="' + esc(item.ko) + ' 즐겨찾기" title="즐겨찾기">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.6 5.5 5.9.8-4.3 4.1 1.1 5.9L12 17.1l-5.3 2.8 1.1-5.9L3.5 9.9l5.9-.8z"/></svg></button>' +
       '<button class="stk-save" type="button" aria-label="' + esc(item.ko) + ' PNG 저장" title="PNG 저장">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.6 10.6L12 15l4.4-4.4M5 19h14"/></svg></button>' +
       '<button class="stk-share" type="button" hidden aria-label="' + esc(item.ko) + ' 카톡·앱으로 보내기" title="카톡·앱으로 보내기">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5.5" r="2.4"/><circle cx="6" cy="12" r="2.4"/><circle cx="18" cy="18.5" r="2.4"/><path d="M8.2 10.8l7.6-4.2M8.2 13.2l7.6 4.2"/></svg></button>' +
+      '</div>' +
       '</article>';
   }
 

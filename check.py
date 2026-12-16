@@ -355,6 +355,7 @@ def run(base: str, live: bool):
         ok("기능 중 페이지 에러 0", len(errs) == 0, str(errs[:2]))
         ctx.close()
         share_checks(b, base)
+        fix_checks(b, base)
         b.close()
 
 
@@ -527,6 +528,155 @@ def share_checks(b, base: str):
     ok("미지원 시 상세 공유 → PNG 다운로드 폴백", "이모딱지" in (d2.suggested_filename or "")
        and (d2.suggested_filename or "").endswith(".png"), d2.suggested_filename)
     ok("미지원 폴백 페이지 에러 0", len(errs) == 0, str(errs[:2]))
+    ctx.close()
+
+
+CHIP_WIDTHS = [320, 360, 375, 390, 412, 480, 600, 720, 768, 820, 900, 1000,
+               1024, 1100, 1180, 1200, 1280, 1366, 1440]
+
+
+def _lum(p):
+    return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
+
+
+def fix_checks(b, base: str):
+    """다크투명 시인성(6조합) · 카드 버튼/이미지 겹침 0 · 필터 칩 잘림 0."""
+    print("\n[4] 카드 버튼 겹침 0")
+    overlap_js = r"""() => {
+      const bad = [];
+      const inter = (a, b) => !(a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5);
+      document.querySelectorAll('.stk').forEach(c => {
+        const cr = c.getBoundingClientRect();
+        const m = c.querySelector('.stk-media').getBoundingClientRect();
+        const n = c.querySelector('.stk-name');
+        const nr = n ? n.getBoundingClientRect() : null;
+        const foot = c.querySelector('.stk-foot');
+        if (!foot) { bad.push(c.dataset.id + ':no-foot'); return; }
+        const fr = foot.getBoundingClientRect();
+        const btns = [...c.querySelectorAll('.stk-foot button')].filter(b => !b.hidden && b.offsetParent !== null);
+        if (btns.length < 2) bad.push(c.dataset.id + ':btns' + btns.length);
+        const boxes = btns.map(b => ({ r: b.getBoundingClientRect(), cl: b.className }));
+        boxes.forEach(({ r, cl }) => {
+          if (inter(r, m)) bad.push(c.dataset.id + ':' + cl + ':media');
+          if (nr && inter(r, nr)) bad.push(c.dataset.id + ':' + cl + ':name');
+          if (r.top < fr.top - 0.5 || r.bottom > fr.bottom + 0.5) bad.push(c.dataset.id + ':' + cl + ':foot');
+          if (r.left < cr.left - 0.5 || r.right > cr.right + 0.5 || r.top < cr.top - 0.5 || r.bottom > cr.bottom + 0.5) bad.push(c.dataset.id + ':' + cl + ':outside');
+          if (r.height < 31.5 || r.width < 28) bad.push(c.dataset.id + ':' + cl + ':size' + Math.round(r.width) + 'x' + Math.round(r.height));
+        });
+        for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+          if (inter(boxes[i].r, boxes[j].r)) bad.push(c.dataset.id + ':btn-overlap');
+        }
+        if (fr.top < m.bottom - 0.5) bad.push(c.dataset.id + ':foot-over-media');
+        if (nr && fr.top < nr.bottom - 0.5) bad.push(c.dataset.id + ':foot-over-name');
+      });
+      return bad.slice(0, 8);
+    }"""
+    for w in (320, 390, 768, 1280, 1440):
+        mobile = w < 700
+        kw = {"user_agent": ANDROID_UA} if mobile else {}
+        ctx = b.new_context(viewport={"width": w, "height": 900}, locale="ko-KR",
+                            is_mobile=mobile, has_touch=mobile, device_scale_factor=1, **kw)
+        ctx.add_init_script(SHARE_STUB)   # 공유 버튼까지 포함해 3버튼 모두 검사
+        pg = ctx.new_page()
+        pg.goto(base, wait_until="load")
+        pg.wait_for_timeout(600)
+        bad = pg.evaluate(overlap_js)
+        ok(f"{w}px 카드 버튼이 스티커·이름에 겹침 0", len(bad) == 0, str(bad))
+        pg.eval_on_selector("#sec-mono", "el => el.scrollIntoView({block:'start'})")
+        pg.wait_for_timeout(300)
+        if w in (390, 1280):
+            pg.screenshot(path=str(OUT / f"fix-cards-{w}.png"))
+        ctx.close()
+
+    print("\n[5] 필터 칩 잘림 0")
+    for w in CHIP_WIDTHS:
+        ctx = b.new_context(viewport={"width": w, "height": 900}, locale="ko-KR",
+                            is_mobile=w < 700, has_touch=w < 700, device_scale_factor=1)
+        pg = ctx.new_page()
+        pg.goto(base, wait_until="load")
+        pg.wait_for_timeout(450)
+        res = pg.evaluate(r"""() => {
+          const chips = document.querySelector('#chips');
+          const bar = document.querySelector('.bar');
+          const cr = chips.getBoundingClientRect();
+          const br = bar.getBoundingClientRect();
+          const out = { bad: [], cs: chips.scrollWidth, cc: chips.clientWidth,
+                        sw: document.documentElement.scrollWidth, iw: innerWidth, n: chips.querySelectorAll('.chip').length };
+          if (chips.scrollWidth > chips.clientWidth + 1) out.bad.push('chips-scroll');
+          chips.querySelectorAll('.chip').forEach(ch => {
+            const r = ch.getBoundingClientRect();
+            if (r.width < 20 || r.height < 20) out.bad.push(ch.dataset.cat + ':zero');
+            if (r.left < cr.left - 1 || r.right > cr.right + 1) out.bad.push(ch.dataset.cat + ':clip');
+            if (r.left < -1 || r.right > innerWidth + 1) out.bad.push(ch.dataset.cat + ':vw');
+            if (r.top < br.top - 1 || r.bottom > br.bottom + 1) out.bad.push(ch.dataset.cat + ':bar');
+            if (ch.scrollWidth > ch.clientWidth + 1) out.bad.push(ch.dataset.cat + ':textcut');
+            const range = document.createRange(); range.selectNodeContents(ch);
+            const tr = range.getBoundingClientRect();
+            if (tr.right > r.right + 0.5 || tr.left < r.left - 0.5) out.bad.push(ch.dataset.cat + ':textout');
+          });
+          return out;
+        }""")
+        ok(f"{w}px 필터 칩 7개 잘림 0", res["n"] == 7 and len(res["bad"]) == 0 and res["sw"] <= res["iw"] + 1,
+           f'{res["bad"]} {res}')
+        if w in (390, 1000, 1280):
+            pg.eval_on_selector("#pick", "el => el.scrollIntoView()")
+            pg.wait_for_timeout(250)
+            pg.screenshot(path=str(OUT / f"fix-chips-{w}.png"))
+        ctx.close()
+
+    print("\n[6] 6가지 테마×배경 시인성(모노 데스크)")
+    ctx = b.new_context(viewport={"width": 1280, "height": 900}, locale="ko-KR", device_scale_factor=1)
+    pg = ctx.new_page()
+    errs = []
+    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.goto(base, wait_until="load")
+    pg.wait_for_timeout(600)
+    combos = [("light", "transparent"), ("light", "white"), ("light", "dark"),
+              ("dark", "transparent"), ("dark", "white"), ("dark", "dark")]
+    from PIL import Image
+    for th, bg in combos:
+        if pg.get_attribute("html", "data-theme") != th:
+            pg.click("#themeBtn")
+            pg.wait_for_timeout(200)
+        pg.click(f'.bar .bgseg button[data-bg="{bg}"]')
+        pg.wait_for_timeout(250)
+        ok(f"{th}/{bg} 테마·배경 적용", pg.get_attribute("html", "data-theme") == th
+           and pg.get_attribute("body", "data-bg") == bg)
+        expect_dark = bg == "dark" or (bg == "transparent" and th == "dark")
+        pg.eval_on_selector('.stk[data-id="m_i02_clock"]', "el => el.scrollIntoView({block:'center'})")
+        pg.wait_for_timeout(250)
+        pg.wait_for_function("""() => { const i = document.querySelector('.stk[data-id="m_i02_clock"] img');
+          return i && i.complete && i.naturalWidth > 50; }""")
+        src = pg.get_attribute('.stk[data-id="m_i02_clock"] img', "src")
+        ok(f"{th}/{bg} 모노 선 색 일치", src.endswith("_d.webp") == expect_dark, src)
+        shot = OUT / f"fix-{th}-{bg}.png"
+        pg.locator('.stk[data-id="m_i02_clock"] .stk-media').screenshot(path=str(shot))
+        im = Image.open(shot).convert("RGB")
+        px = sorted(_lum(p) for p in im.getdata())
+        n = len(px)
+        med, p2, p98 = px[n // 2], px[int(n * 0.02)], px[int(n * 0.98)]
+        if expect_dark:
+            good = med < 90 and p98 > 170 and p98 - p2 > 120
+            ok(f"{th}/{bg} 어두운 배경+밝은 선 대비", good, f"med={med:.0f} p2={p2:.0f} p98={p98:.0f}")
+        else:
+            good = med > 200 and p2 < 90 and p98 - p2 > 120
+            ok(f"{th}/{bg} 밝은 배경+검은 선 대비", good, f"med={med:.0f} p2={p2:.0f} p98={p98:.0f}")
+        bcol = pg.eval_on_selector('.stk[data-id="m_i02_clock"] .stk-media', "el => getComputedStyle(el).backgroundColor")
+        exp_col = {"transparent": "rgb(30, 36, 48)" if th == "dark" else "rgb(255, 255, 255)",
+                   "white": "rgb(247, 243, 236)" if th == "dark" else "rgb(255, 255, 255)",
+                   "dark": "rgb(26, 20, 16)"}[bg]
+        ok(f"{th}/{bg} 체크보드/배경색", bcol == exp_col, f"{bcol} != {exp_col}")
+        pg.evaluate("window.__imo.openDetail(window.__imo.data.find(s => s.id === 'm_i02_clock'))")
+        pg.wait_for_timeout(250)
+        dsrc = pg.get_attribute("#detailImg", "src")
+        ok(f"{th}/{bg} 상세 창 모노 선 색 일치", dsrc.endswith("_d.webp") == expect_dark, dsrc)
+        if bg == "transparent":
+            dst = pg.eval_on_selector(".detail-stage", "el => getComputedStyle(el).backgroundColor")
+            exp_dst = "rgb(30, 36, 48)" if th == "dark" else "rgb(255, 255, 255)"
+            ok(f"{th}/{bg} 상세 창 체크보드 배경색", dst == exp_dst, f"{dst} != {exp_dst}")
+        pg.keyboard.press("Escape")
+        pg.wait_for_timeout(200)
+    ok("테마×배경 중 페이지 에러 0", len(errs) == 0, str(errs[:2]))
     ctx.close()
 
 
